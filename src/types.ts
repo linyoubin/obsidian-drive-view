@@ -202,9 +202,10 @@ export interface QuarkSettings {
    */
   quarkOpenMediaInQuark: boolean;
   /**
-   * 0.2.31：打开方式 —— `app` = App 深链优先（默认）；`browser` = 只用浏览器。
+   * 0.2.38：打开方式 —— `app` = 夸克浏览器官方唤端（qklink/uclink，默认）；
+   * `clouddrive` = 夸克网盘 ulcall；`browser` = 只用浏览器。
    */
-  quarkOpenMode: "app" | "browser";
+  quarkOpenMode: "app" | "clouddrive" | "browser";
   /**
    * 0.2.31/0.2.32：App 深链模板（支持 `{fid}` / `{fileFid}` / `{rootFid}`）。
    * 0.2.32 起**默认空**：用户的「夸克-AI旗舰应用」= com.quark.browser，不在 pan.quark.cn 的 AASA 里，

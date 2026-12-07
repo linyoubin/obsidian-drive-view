@@ -47,7 +47,7 @@ export interface QuarkUiSnapshot {
   /** 0.2.29：图片/PDF 点击时跳夸克打开。 */
   openMediaInQuark: boolean;
   /** 0.2.31：打开方式（app 优先 / 只用浏览器）。 */
-  openMode: "app" | "browser";
+  openMode: "app" | "clouddrive" | "browser";
   /** 0.2.31：App 深链模板（含 {fid} 等占位符）。 */
   deepLinkTemplate: string;
   /** 0.2.33：深链测试器确认可用的那条（展示用）。 */
@@ -91,7 +91,7 @@ export interface QuarkHost {
   /** 0.2.29：图片/PDF 点击跳夸克开关。 */
   quarkSetOpenMediaInQuark(value: boolean): Promise<void>;
   /** 0.2.31：打开方式（app / browser）。 */
-  quarkSetOpenMode(mode: "app" | "browser"): Promise<void>;
+  quarkSetOpenMode(mode: "app" | "clouddrive" | "browser"): Promise<void>;
   /** 0.2.31：App 深链模板。 */
   quarkSetDeepLinkTemplate(template: string): Promise<void>;
   /** 0.2.32：从 App 分享链接生成模板（成功返回 true）。 */
@@ -596,21 +596,26 @@ export class QuarkSettingsTab extends settingTabBase() {
         })
       );
 
-    // 0.2.31：打开方式（App 深链优先 / 只用浏览器）+ 可编辑深链模板
+    // 0.2.38：打开方式（夸克浏览器 qklink/uclink / 夸克网盘 ulcall / 只用浏览器）
     new Setting(container)
-      .setName("打开方式：App 优先（默认）/ 只用浏览器")
+      .setName("打开方式：夸克浏览器 App（默认）/ 夸克网盘 App / 只用浏览器")
       .setDesc(
         snapshot.openMode === "app"
-          ? "App 优先：先打开深链（iOS 已证实 Universal Link：pan.quark.cn/quarkcloud/*），失败再回落网页"
-          : "只用浏览器：直接打开网页版（不尝试 App）"
+          ? "夸克浏览器：iOS 用官方 qklink、Android 用官方 uclink（源码来自夸克唤端 JS），失败再回落网页"
+          : snapshot.openMode === "clouddrive"
+            ? "夸克网盘 App：用 unet.ucweb.com/quarkcloud/ulcall 唤端（需装「夸克网盘」；失败回落网页）"
+            : "只用浏览器：直接打开网页版（不尝试 App）"
       )
       .addDropdown((dropdown: any) =>
         dropdown
-          .addOption("app", "App 优先（默认）")
+          .addOption("app", "夸克浏览器 App（默认）")
+          .addOption("clouddrive", "夸克网盘 App（ulcall）")
           .addOption("browser", "只用浏览器")
           .setValue(snapshot.openMode)
           .onChange(async (value: string) => {
-            await this.host.quarkSetOpenMode(value === "browser" ? "browser" : "app");
+            await this.host.quarkSetOpenMode(
+              value === "browser" ? "browser" : value === "clouddrive" ? "clouddrive" : "app"
+            );
             this.display();
           })
       );
@@ -642,11 +647,11 @@ export class QuarkSettingsTab extends settingTabBase() {
       );
 
     new Setting(container)
-      .setName("深链测试器（调试）：fid 对照（真样本 vs 索引）")
+      .setName("深链测试器（调试）：官方唤端 K1-K4（样本 fid）")
       .setDesc(
         snapshot.deepLinkConfirmed
           ? `已确认可用：${snapshot.deepLinkConfirmed}（模板已写入下面）`
-          : "S1-S3 用你提供的真样本 fid（#1 裸 https 即你验证过的那条），I1-I3 用插件索引里同路径的 fid；先点 #1 再点 #4 对比。日志会记 state=fid-compare sample/index/equal/indexPath/indexFidNotFound。不会创建任何分享"
+          : "K1 qklink（iOS）/ K2 uclink（Android）/ K3 ulcall+quarkbrowser / K4 ulcall+quarkcloud；内层为已验证的 #/docpdf 文件路由。点完四选一，只有「对了」才写模板。不会创建任何分享"
       )
       .addButton((button: any) =>
         button.setButtonText("测试深链").onClick(async () => {

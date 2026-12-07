@@ -30,10 +30,11 @@ const APP_TEMPLATE = "https://pan.quark.cn/quarkcloud/{fid}";
 
 function makeHost(
   options: {
-    mode?: "app" | "browser";
+    mode?: "app" | "clouddrive" | "browser";
     template?: string;
     openResults?: boolean[];
     copyResult?: boolean;
+    userAgent?: string;
   } = {}
 ) {
   const opened: string[] = [];
@@ -46,6 +47,9 @@ function makeHost(
     mode: options.mode ?? "app",
     template,
     templateSource: template.trim() ? ("user" as const) : ("default" as const),
+    userAgent:
+      options.userAgent ??
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
     openUrl: async (url: string) => {
       opened.push(url);
       const result = openResults[openIndex] ?? false;
@@ -121,10 +125,16 @@ describe("0.2.31 深链模板渲染", () => {
     });
 
     expect(result).toBe("app");
-    expect(opened[0]).toContain("quark://webview?url=");
+    expect(opened[0]).toContain("qklink://");
     expect(opened[0]).toContain("docpdf");
     expect(opened[0]).not.toContain("#");
-    expect(logs[0]).toMatchObject({ result: "app", templateSource: "default", route: "docpdf", fidKind: "file" });
+    expect(logs[0]).toMatchObject({
+      result: "app",
+      templateSource: "default",
+      route: "docpdf",
+      fidKind: "file",
+      scheme: "qklink",
+    });
   });
 
   test("0.2.32 用户模板 → 日志 template-source=user", async () => {

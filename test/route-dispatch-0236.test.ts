@@ -60,6 +60,8 @@ describe("0.2.36 打开链按类型分派", () => {
         mode: "app" as const,
         template,
         templateSource: template ? ("user" as const) : ("default" as const),
+        userAgent:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
         openUrl: async (url: string) => {
           opened.push(url);
           const result = results[index] ?? false;
@@ -81,7 +83,7 @@ describe("0.2.36 打开链按类型分派", () => {
       parentFid: FOLDER_FID,
     });
     expect(result).toBe("app");
-    expect(opened[0]).toContain("quark://webview?url=");
+    expect(opened[0]).toContain("qklink://");
     expect(opened[0]).toContain("docpdf");
     expect(opened[0]).not.toContain("#");
     expect(logs[0]).toMatchObject({ route: "docpdf", fidKind: "file", result: "app" });

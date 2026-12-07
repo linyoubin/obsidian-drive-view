@@ -17,6 +17,7 @@
 
 import { buildQuarkFolderUrl } from "./QuarkOpenExternal";
 import { buildQuarkUrl, defaultTemplateFor } from "./QuarkUrl";
+import { buildQuarkAppLink, buildUlcallLink, detectQuarkPlatform } from "./QuarkAppLink";
 
 /** 曾验证过的 Universal Link 前缀（只对「夸克网盘」com.quark.clouddrive 有效，默认不再使用）。 */
 export const QUARK_APP_LINK_PREFIX = "https://pan.quark.cn/quarkcloud/";
@@ -28,8 +29,8 @@ export const QUARK_APP_LINK_PREFIX = "https://pan.quark.cn/quarkcloud/";
  */
 export const DEFAULT_DEEPLINK_TEMPLATE = "";
 
-/** 打开方式：`app` = 先试深链（默认）；`browser` = 只用浏览器。 */
-export type QuarkOpenMode = "app" | "browser";
+/** 打开方式：`app` = 夸克浏览器官方唤端（qklink/uclink）；`clouddrive` = 夸克网盘 ulcall；`browser` = 只用浏览器。 */
+export type QuarkOpenMode = "app" | "clouddrive" | "browser";
 
 /** 打开结果（对应 `stage=open-external result=...`）。 */
 export type QuarkOpenTargetResult = "app" | "https" | "copied" | "failed";
@@ -59,11 +60,10 @@ export interface QuarkOpenTargetHost {
   mode: QuarkOpenMode;
   /** 深链模板（含占位符）。 */
   template: string;
-  /**
-   * 0.2.32：模板来源（用户是否粘贴过 App 分享链接）——用于日志
-   * `stage=open-external state=template-source=<default|user>`。
-   */
+  /** 0.2.33：模板来源（用户是否粘贴过 App 分享链接）——用于日志。 */
   templateSource?: "default" | "user";
+  /** 0.2.38：UA（用于按 iOS/Android 选 qklink/uclink；缺省视为未知）。 */
+  userAgent?: string;
   /** 交给系统打开（electron.shell.openExternal / window.open）；返回是否成功发起。 */
   openUrl(url: string): boolean | Promise<boolean>;
   /** 打开失败时复制链接。 */
@@ -79,6 +79,8 @@ export interface QuarkOpenTargetHost {
     route?: "docpdf" | "list";
     /** 0.2.36：目标类型（file = 文件级路由；folder = 目录级路由）。 */
     fidKind?: "file" | "folder";
+    /** 0.2.38：本次实际使用的 scheme。 */
+    scheme?: "qklink" | "uclink" | "ulcall" | "http";
   }): void;
 }
 
@@ -155,10 +157,11 @@ export function createQuarkOpenTarget(
     url: string,
     result: QuarkOpenTargetResult,
     route: "docpdf" | "list",
-    fidKind: "file" | "folder"
+    fidKind: "file" | "folder",
+    scheme: "qklink" | "uclink" | "ulcall" | "http"
   ): void => {
     try {
-      host.log({ path, fid, url, result, templateSource: host.templateSource, route, fidKind });
+      host.log({ path, fid, url, result, templateSource: host.templateSource, route, fidKind, scheme });
     } catch {
       /* 日志失败不影响打开 */
     }
@@ -174,14 +177,22 @@ export function createQuarkOpenTarget(
     const primaryUrl = buildQuarkUrl({ kind, fid: primaryFid || String(info.fid ?? "") });
     const folderUrl = buildQuarkFolderUrl(info.parentFid ?? "", info.rootFid ?? "0");
 
-    if (host.mode === "app") {
-      // 0.2.36：用户模板优先；否则按目标类型用内置默认模板（文件 docpdf / 目录 list/all）
-      const template = String(host.template ?? "").trim() || defaultTemplateFor(kind);
-      const appUrl = renderDeepLinkTemplate(template, {
-        fid: info.parentFid,
-        fileFid: info.fileFid,
-        rootFid: info.rootFid,
-      });
+    if (host.mode !== "browser") {
+      // 0.2.38：官方唤端 —— 用户模板优先；否则按平台生成 qklink/uclink（浏览器）或 ulcall（网盘）
+      const platform = detectQuarkPlatform(String(host.userAgent ?? ""));
+      const userTemplate = String(host.template ?? "").trim();
+      let appUrl = "";
+      if (userTemplate) {
+        appUrl = renderDeepLinkTemplate(userTemplate, {
+          fid: info.parentFid,
+          fileFid: info.fileFid,
+          rootFid: info.rootFid,
+        });
+      } else if (platform && host.mode === "clouddrive") {
+        appUrl = buildUlcallLink(primaryUrl, { platform, app: "clouddrive" });
+      } else if (platform) {
+        appUrl = buildQuarkAppLink(primaryUrl, platform) ?? "";
+      }
       if (appUrl) {
         let opened = false;
         try {
@@ -190,7 +201,12 @@ export function createQuarkOpenTarget(
           opened = false;
         }
         if (opened) {
-          log(clean, fid, appUrl, "app", route, kind);
+          const scheme = appUrl.startsWith("qklink:")
+            ? "qklink"
+            : appUrl.startsWith("uclink:")
+              ? "uclink"
+              : "ulcall";
+          log(clean, fid, appUrl, "app", route, kind, scheme);
           return "app";
         }
       }
@@ -203,7 +219,7 @@ export function createQuarkOpenTarget(
       httpsOpened = false;
     }
     if (httpsOpened) {
-      log(clean, fid, primaryUrl, "https", route, kind);
+      log(clean, fid, primaryUrl, "https", route, kind, "http");
       return "https";
     }
 
@@ -216,7 +232,7 @@ export function createQuarkOpenTarget(
         fallbackOpened = false;
       }
       if (fallbackOpened) {
-        log(clean, fid, folderUrl, "https", "list", "folder");
+        log(clean, fid, folderUrl, "https", "list", "folder", "http");
         return "https";
       }
     }
@@ -228,10 +244,10 @@ export function createQuarkOpenTarget(
       copied = false;
     }
     if (copied) {
-      log(clean, fid, primaryUrl, "copied", route, kind);
+      log(clean, fid, primaryUrl, "copied", route, kind, "http");
       return "copied";
     }
-    log(clean, fid, primaryUrl, "failed", route, kind);
+    log(clean, fid, primaryUrl, "failed", route, kind, "http");
     return "failed";
   };
 }

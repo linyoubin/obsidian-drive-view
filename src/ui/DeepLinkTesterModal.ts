@@ -7,17 +7,17 @@
 
 import { App, Modal, Setting } from "obsidian";
 
-import type { SampleCandidate } from "../adapter/DeepLinkTester5";
+import type { AppLinkCandidate } from "../adapter/QuarkAppLink";
 import type { DeeplinkAnswerResult } from "../adapter/DeepLinkTester2";
 
 export interface DeepLinkTesterModalHost {
-  onPick(candidate: SampleCandidate): void;
+  onPick(candidate: AppLinkCandidate): void;
 }
 
 export class DeepLinkTesterModal extends Modal {
   constructor(
     app: App,
-    private readonly candidates: SampleCandidate[],
+    private readonly candidates: AppLinkCandidate[],
     private readonly host: DeepLinkTesterModalHost
   ) {
     super(app);
@@ -27,15 +27,14 @@ export class DeepLinkTesterModal extends Modal {
     const { contentEl } = this;
     contentEl.innerHTML = "";
     contentEl.createEl("p", {
-      text: "fid 对照（样本模式）：S1-S3 用你提供的真样本 fid，I1-I3 用插件索引里同一路径的 fid；两组只有 fid 不同。",
+      text: "官方唤端（样本 fid）：K1 qklink / K2 uclink / K3 ulcall+quarkbrowser / K4 ulcall+quarkcloud；内层是已验证的 #/docpdf 路由。",
     });
     contentEl.createEl("p", {
-      text: "顺序：先点 #1（S1 裸 https，即你验证过的那条），再点 #4（I1）；对比谁空白。不会创建任何分享。",
+      text: "先点与你手机平台对应的那条（iPhone→K1/K3，Android→K2），再试 K3/K4 兜底；四选一记录。不会创建任何分享。",
       cls: "quark-deeplink-test-hint",
     });
     for (const candidate of this.candidates) {
-      const groupTag = candidate.group === "sample" ? "【真样本 S】" : "【索引 I】";
-      const setting = new Setting(contentEl).setName(`#${candidate.caseId} ${groupTag}${candidate.label}`);
+      const setting = new Setting(contentEl).setName(`#${candidate.caseId} ${candidate.label}`);
       const urlEl = contentEl.createDiv({ cls: "quark-deeplink-test-url" });
       urlEl.style.whiteSpace = "pre-wrap";
       urlEl.style.wordBreak = "break-all";

@@ -23,13 +23,11 @@ import {
 } from "./adapter/QuarkOpenExternal";
 import { createQuarkOpenTarget, templateFromShareLink } from "./adapter/QuarkDeepLink";
 import {
-  SAMPLE_FILE,
-  buildSampleCandidates,
-  candidateTemplate5,
-  formatFidCompareLog,
-  indexFidForPath,
-} from "./adapter/DeepLinkTester5";
-import type { SampleCandidate } from "./adapter/DeepLinkTester5";
+  SAMPLE_FID,
+  buildSampleAppLinkCandidates,
+  detectQuarkPlatform,
+} from "./adapter/QuarkAppLink";
+import type { AppLinkCandidate } from "./adapter/QuarkAppLink";
 import { DeepLinkAnswerModal, DeepLinkTesterModal } from "./ui/DeepLinkTesterModal";
 import type { UnpreviewableOpenResult } from "./adapter/QuarkOpenExternal";
 import { OpenInQuarkModal } from "./ui/OpenInQuarkModal";
@@ -747,9 +745,16 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
         }),
       openTarget: (info) =>
         createQuarkOpenTarget({
-          // 0.2.31：默认 App 深链优先；设置可切「只用浏览器」
-          mode: this.settings.quarkOpenMode === "browser" ? "browser" : "app",
+          // 0.2.38：夸克浏览器官方唤端（qklink/uclink）为默认；网盘 App 走 ulcall；可切只用浏览器
+          mode:
+            this.settings.quarkOpenMode === "browser"
+              ? "browser"
+              : this.settings.quarkOpenMode === "clouddrive"
+                ? "clouddrive"
+                : "app",
           template: this.settings.quarkDeepLinkTemplate,
+          // 0.2.38：按 UA 选 iOS qklink / Android uclink
+          userAgent: (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "",
           // 0.2.32：模板来源（用户粘贴过分享链接 = user；空/内置 = default）
           templateSource: String(this.settings.quarkDeepLinkTemplate ?? "").trim() ? "user" : "default",
           openUrl: (url) => this.openExternalUrl(url),
@@ -782,6 +787,7 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
                 fields: {
                   route: entry.route ?? "-",
                   fidKind: entry.fidKind ?? "-",
+                  scheme: entry.scheme ?? "-",
                   "template-source": templateSource,
                 },
               });
@@ -1598,7 +1604,12 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
       prefetchAllMarkdown: this.settings.quarkPrefetchAllMarkdown !== false,
       openUnpreviewableInQuark: this.settings.quarkOpenUnpreviewableInQuark !== false,
       openMediaInQuark: this.settings.quarkOpenMediaInQuark !== false,
-      openMode: this.settings.quarkOpenMode === "browser" ? "browser" : "app",
+      openMode:
+        this.settings.quarkOpenMode === "browser"
+          ? "browser"
+          : this.settings.quarkOpenMode === "clouddrive"
+            ? "clouddrive"
+            : "app",
       deepLinkTemplate: String(this.settings.quarkDeepLinkTemplate ?? ""),
       deepLinkConfirmed: String(this.settings.quarkDeepLinkConfirmed ?? ""),
       bulkDone: this.quarkBulkDone,
@@ -1711,9 +1722,11 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
     this.refreshQuarkUi();
   }
 
-  /** 0.2.31：打开方式（App 优先 / 只用浏览器）。 */
-  public async quarkSetOpenMode(mode: "app" | "browser"): Promise<void> {
-    await this.updateSettings({ quarkOpenMode: mode === "browser" ? "browser" : "app" });
+  /** 0.2.38：打开方式（夸克浏览器 / 夸克网盘 / 只用浏览器）。 */
+  public async quarkSetOpenMode(mode: "app" | "clouddrive" | "browser"): Promise<void> {
+    await this.updateSettings({
+      quarkOpenMode: mode === "browser" ? "browser" : mode === "clouddrive" ? "clouddrive" : "app",
+    });
     this.refreshQuarkUi();
   }
 
@@ -1740,72 +1753,42 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
   }
 
   /**
-   * 0.2.37：fid 对照测试（样本模式）。
+   * 0.2.38：官方唤端测试（K1-K4，样本 fid）。
    *
-   * 同时用「用户真样本 fid」和「索引里同路径 fid」生成 S1-S3 / I1-I3；
-   * 先记录 `state=fid-compare sample/index/equal/indexPath/indexFidNotFound`，
-   * 用户按顺序点：先 S1（真样本），再 I1（索引）；两边结果差 → 索引 fid 有问题。
+   * K1 qklink（iOS）/ K2 uclink（Android）/ K3 ulcall+quarkbrowser / K4 ulcall+quarkcloud；
+   * 目标内层 = `#/docpdf/<fileFid>`（整体编码）；四选一，只有 ok 才写模板。
    */
   public async quarkTestDeepLink(): Promise<void> {
-    const entries = this.quarkIndex?.entries ?? [];
-    const indexFid = indexFidForPath(entries, SAMPLE_FILE.path);
-    const sampleFid = SAMPLE_FILE.fid;
-    const compare = formatFidCompareLog({
-      sample: sampleFid,
-      index: indexFid,
-      indexPath: SAMPLE_FILE.path,
-      found: indexFid !== "",
-    });
-    try {
-      this.quarkDiag?.log({
-        level: "info",
-        stage: "deeplink-test",
-        path: SAMPLE_FILE.path,
-        fid: compare.sample,
-        message: `state=fid-compare sample=${compare.sample} index=${compare.index} equal=${
-          compare.equal
-        } indexPath=${compare.indexPath} indexFidNotFound=${compare.indexFidNotFound}`,
-      });
-    } catch {
-      /* 日志失败不影响测试 */
-    }
-
-    const candidates = buildSampleCandidates({ sampleFid, indexFid });
-    if (candidates.length === 0) {
-      new Notice("深链测试不可用：没有样本候选", 6000);
-      return;
-    }
+    const userAgent = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
+    const platform = detectQuarkPlatform(userAgent) ?? "ios";
+    const candidates = buildSampleAppLinkCandidates({ fileFid: SAMPLE_FID, platform });
     new DeepLinkTesterModal(this.app, candidates, {
       onPick: (candidate) => {
         void (async () => {
           await this.openExternalUrl(candidate.url);
           this.logDeeplinkTest({
             caseId: candidate.caseId,
-            group: candidate.group,
-            outer: candidate.outer,
-            inner: candidate.innerTemplate,
-            encoded: candidate.encoded,
+            scheme: candidate.scheme,
+            inner: candidate.template,
+            encoded: true,
           });
           new DeepLinkAnswerModal(this.app, `#${candidate.caseId} ${candidate.label}`, {
             onAnswer: (result) => {
               void (async () => {
                 this.logDeeplinkTest({
                   caseId: candidate.caseId,
-                  group: candidate.group,
-                  outer: candidate.outer,
-                  inner: candidate.innerTemplate,
-                  encoded: candidate.encoded,
+                  scheme: candidate.scheme,
+                  inner: candidate.template,
+                  encoded: true,
                   result,
                 });
                 if (result !== "ok") return;
-                const template = candidateTemplate5(candidate);
-                if (!template) return;
                 const label = `#${candidate.caseId} ${candidate.label}`;
                 await this.updateSettings({
-                  quarkDeepLinkTemplate: template,
+                  quarkDeepLinkTemplate: candidate.template,
                   quarkDeepLinkConfirmed: label,
                 });
-                new Notice(`已确认可用：${label}\n模板已写入：${template}`, 8000);
+                new Notice(`已确认可用：${label}\n模板已写入：${candidate.template}`, 8000);
                 this.refreshQuarkUi();
               })();
             },
@@ -1815,11 +1798,10 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
     }).open();
   }
 
-  /** 0.2.37：测试日志（样本/索引两组；route 固定 docpdf、fidKind 固定 file）。 */
+  /** 0.2.38：唤端测试日志（scheme/模板长度/结果）。 */
   private logDeeplinkTest(input: {
     caseId: number;
-    group: "sample" | "index";
-    outer: string;
+    scheme: AppLinkCandidate["scheme"];
     inner: string;
     encoded: boolean;
     result?: "ok" | "wrong-place" | "blank" | "no-app";
@@ -1829,12 +1811,10 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
         level: "info",
         stage: "deeplink-test",
         path: "/",
-        fid: "-",
-        message: `case=${input.caseId} group=${input.group} outer=${input.outer} inner=${
-          input.inner
-        } innerLen=${input.inner.length} encoded=${input.encoded} route=docpdf fidKind=file${
-          input.result ? ` result=${input.result}` : ""
-        }`,
+        fid: SAMPLE_FID,
+        message: `case=${input.caseId} scheme=${input.scheme} innerLen=${input.inner.length} encoded=${
+          input.encoded
+        } route=docpdf fidKind=file${input.result ? ` result=${input.result}` : ""}`,
       });
     } catch {
       /* 日志失败不影响测试 */
