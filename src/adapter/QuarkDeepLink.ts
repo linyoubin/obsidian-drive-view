@@ -16,6 +16,7 @@
  */
 
 import { buildQuarkFolderUrl } from "./QuarkOpenExternal";
+import { buildQuarkUrl, defaultTemplateFor } from "./QuarkUrl";
 
 /** 曾验证过的 Universal Link 前缀（只对「夸克网盘」com.quark.clouddrive 有效，默认不再使用）。 */
 export const QUARK_APP_LINK_PREFIX = "https://pan.quark.cn/quarkcloud/";
@@ -74,6 +75,10 @@ export interface QuarkOpenTargetHost {
     url: string;
     result: QuarkOpenTargetResult;
     templateSource?: "default" | "user";
+    /** 0.2.36：本次走的路由（文件 docpdf / 目录 list）。 */
+    route?: "docpdf" | "list";
+    /** 0.2.36：目标类型（file = 文件级路由；folder = 目录级路由）。 */
+    fidKind?: "file" | "folder";
   }): void;
 }
 
@@ -133,17 +138,27 @@ export function templateFromShareLink(link: string): string {
 }
 
 /**
- * 创建打开链：App 深链（模板）→ https 目录页 → 复制链接。
+ * 创建打开链（0.2.36 按类型分派）：
+ *
+ *   - 文件（有 fileFid）：主路由 `#/docpdf/<fileFid>`；失败回落目录 `#/list/all/<folderFid>`；
+ *   - 目录（无 fileFid）：路由 `#/list/all/<folderFid>`；
+ *   - App 深链：用户模板优先，否则按类型取默认模板（外层 `quark://webview?url=` + 整体编码内层）。
  *
  * 返回最终结果：`app` / `https` / `copied` / `failed`。
- * `mode="browser"` 时跳过 App 深链，直接 https。
  */
 export function createQuarkOpenTarget(
   host: QuarkOpenTargetHost
 ): (info: { path: string; fid?: string; fileFid?: string; parentFid?: string; rootFid?: string }) => Promise<QuarkOpenTargetResult> {
-  const log = (path: string, fid: string, url: string, result: QuarkOpenTargetResult): void => {
+  const log = (
+    path: string,
+    fid: string,
+    url: string,
+    result: QuarkOpenTargetResult,
+    route: "docpdf" | "list",
+    fidKind: "file" | "folder"
+  ): void => {
     try {
-      host.log({ path, fid, url, result, templateSource: host.templateSource });
+      host.log({ path, fid, url, result, templateSource: host.templateSource, route, fidKind });
     } catch {
       /* 日志失败不影响打开 */
     }
@@ -152,11 +167,17 @@ export function createQuarkOpenTarget(
   return async (info) => {
     const clean = String(info.path ?? "");
     const fid = String(info.fid ?? "");
+    const fileFid = String(info.fileFid ?? "").trim();
+    const kind: "file" | "folder" = fileFid ? "file" : "folder";
+    const route: "docpdf" | "list" = kind === "file" ? "docpdf" : "list";
+    const primaryFid = kind === "file" ? fileFid : String(info.parentFid ?? "").trim();
+    const primaryUrl = buildQuarkUrl({ kind, fid: primaryFid || String(info.fid ?? "") });
     const folderUrl = buildQuarkFolderUrl(info.parentFid ?? "", info.rootFid ?? "0");
 
-    // 0.2.32：模板为空（默认）→ 不尝试 App 深链，直接 https（不再硬塞错误链接）
-    if (host.mode === "app" && String(host.template ?? "").trim()) {
-      const appUrl = renderDeepLinkTemplate(host.template, {
+    if (host.mode === "app") {
+      // 0.2.36：用户模板优先；否则按目标类型用内置默认模板（文件 docpdf / 目录 list/all）
+      const template = String(host.template ?? "").trim() || defaultTemplateFor(kind);
+      const appUrl = renderDeepLinkTemplate(template, {
         fid: info.parentFid,
         fileFid: info.fileFid,
         rootFid: info.rootFid,
@@ -169,7 +190,7 @@ export function createQuarkOpenTarget(
           opened = false;
         }
         if (opened) {
-          log(clean, fid, appUrl, "app");
+          log(clean, fid, appUrl, "app", route, kind);
           return "app";
         }
       }
@@ -177,26 +198,40 @@ export function createQuarkOpenTarget(
 
     let httpsOpened = false;
     try {
-      httpsOpened = (await host.openUrl(folderUrl)) === true;
+      httpsOpened = (await host.openUrl(primaryUrl)) === true;
     } catch {
       httpsOpened = false;
     }
     if (httpsOpened) {
-      log(clean, fid, folderUrl, "https");
+      log(clean, fid, primaryUrl, "https", route, kind);
       return "https";
+    }
+
+    // 0.2.36：文件路由失败 → 回落目录链接（用户仍能定位到所在目录）
+    if (kind === "file" && folderUrl !== primaryUrl) {
+      let fallbackOpened = false;
+      try {
+        fallbackOpened = (await host.openUrl(folderUrl)) === true;
+      } catch {
+        fallbackOpened = false;
+      }
+      if (fallbackOpened) {
+        log(clean, fid, folderUrl, "https", "list", "folder");
+        return "https";
+      }
     }
 
     let copied = false;
     try {
-      copied = (await host.copyLink(folderUrl)) === true;
+      copied = (await host.copyLink(primaryUrl)) === true;
     } catch {
       copied = false;
     }
     if (copied) {
-      log(clean, fid, folderUrl, "copied");
+      log(clean, fid, primaryUrl, "copied", route, kind);
       return "copied";
     }
-    log(clean, fid, folderUrl, "failed");
+    log(clean, fid, primaryUrl, "failed", route, kind);
     return "failed";
   };
 }

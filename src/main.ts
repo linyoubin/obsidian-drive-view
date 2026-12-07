@@ -23,12 +23,12 @@ import {
 } from "./adapter/QuarkOpenExternal";
 import { createQuarkOpenTarget, templateFromShareLink } from "./adapter/QuarkDeepLink";
 import {
-  buildControlCandidates,
-  candidateTemplate3,
-  classifyDeeplinkTestResult,
-  formatDeeplinkTestLog3,
-} from "./adapter/DeepLinkTester3";
-import type { DeeplinkTestLogInput3 } from "./adapter/DeepLinkTester3";
+  buildRouteCandidates,
+  candidateTemplate4,
+  formatRouteTestLog,
+  shouldSaveTemplate4,
+} from "./adapter/DeepLinkTester4";
+import type { RouteTestLogInput } from "./adapter/DeepLinkTester4";
 import { DeepLinkAnswerModal, DeepLinkTesterModal } from "./ui/DeepLinkTesterModal";
 import type { UnpreviewableOpenResult } from "./adapter/QuarkOpenExternal";
 import { OpenInQuarkModal } from "./ui/OpenInQuarkModal";
@@ -765,12 +765,32 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
               return false;
             }
           },
-          // 结果统一由外层流程写 `stage=open-external`（避免一行重复两次）
-          log: () => undefined,
+          // 0.2.36：详细结果（含 route/fidKind）由 openTarget 落日志；
+          // 外层流程只记一行简化结果（disabled/cancelled 也覆盖）
+          log: (entry) => {
+            try {
+              const templateSource = String(this.settings.quarkDeepLinkTemplate ?? "").trim()
+                ? "user"
+                : "default";
+              this.quarkDiag?.log({
+                level: "info",
+                stage: "open-external",
+                path: entry.path || "/",
+                fid: entry.fid || "-",
+                message: `result=${entry.result}`,
+                fields: {
+                  route: entry.route ?? "-",
+                  fidKind: entry.fidKind ?? "-",
+                  "template-source": templateSource,
+                },
+              });
+            } catch {
+              /* 日志失败不影响打开 */
+            }
+          },
         })(info),
       log: (entry) => {
         try {
-          const templateSource = String(this.settings.quarkDeepLinkTemplate ?? "").trim() ? "user" : "default";
           this.quarkDiag?.log({
             level: "info",
             stage: "open-external",
@@ -780,7 +800,6 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
             fields: {
               domain: entry.domain,
               length: entry.length,
-              "template-source": templateSource,
             },
           });
         } catch {
@@ -1720,31 +1739,27 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
   }
 
   /**
-   * 0.2.33：深链测试器（调试用途）。
+   * 0.2.36：深链测试器（真实文件路由 `#/docpdf/<fileFid>`，用户实测可打开 PDF）。
    *
-   * 候选全部是「打开」类链接（不创建分享）；每条点击后记录 `case/url/opened`，
-   * 用户回答「进到 App 了吗」后记 `result=app|browser|nothing`；
-   * 选「是」→ 把该条模板写入设置并展示为「已确认可用」。
+   * 目标默认取索引里任意 PDF/docx（有活动笔记则优先）；没有文件 fid 时只测目录对照。
+   * 四选一记录 `case/group/outer/inner/innerLen/encoded/route/fidKind/result`；
+   * 只有 `ok` 才写模板（文件模板含 `{fileFid}`，目录模板含 `{fid}`）。
    */
   public async quarkTestDeepLink(): Promise<void> {
     const rootFid = String(this.settings.quarkRootFid ?? "").trim();
     const activePath = this.quarkLastNotePath || "";
-    const entry = this.quarkIndex?.entries.find((item) => item.path === activePath);
-    const info = {
-      fid: entry?.parentFid || rootFid,
-      fileFid: entry?.fid || "",
-    };
-    if (!info.fid) {
-      new Notice("深链测试不可用：请先挂载只读库（未取到目录 fid）", 6000);
-      return;
-    }
-    const candidates = buildControlCandidates(info);
+    const entries = this.quarkIndex?.entries ?? [];
+    const active = entries.find((item) => item.path === activePath);
+    const fileEntry = /\.(pdf|docx)$/i.test(active?.path ?? "")
+      ? active
+      : entries.find((item) => /\.(pdf|docx)$/i.test(item.path));
+    const fileFid = String(fileEntry?.fid ?? "").trim();
+    const folderFid = String(fileEntry?.parentFid || active?.parentFid || rootFid).trim();
+    const candidates = buildRouteCandidates({ fileFid, folderFid });
     if (candidates.length === 0) {
-      new Notice("深链测试不可用：没有可用候选", 6000);
+      new Notice("深链测试不可用：请先挂载只读库（未取到文件/目录 fid）", 6000);
       return;
     }
-    // 0.2.35：控制组一旦失败，后续目标失败统一判为 control-failed（App 不允许外部网页深链）
-    let controlFailed = false;
     new DeepLinkTesterModal(this.app, candidates, {
       onPick: (candidate) => {
         void (async () => {
@@ -1759,12 +1774,6 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
           new DeepLinkAnswerModal(this.app, `#${candidate.caseId} ${candidate.label}`, {
             onAnswer: (result) => {
               void (async () => {
-                const verdict = classifyDeeplinkTestResult({
-                  group: candidate.group,
-                  result,
-                  controlFailed,
-                });
-                if (candidate.group === "control" && result !== "ok") controlFailed = true;
                 this.logDeeplinkTest({
                   caseId: candidate.caseId,
                   group: candidate.group,
@@ -1773,17 +1782,10 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
                   encoded: candidate.encoded,
                   result,
                 });
-                this.logDeeplinkVerdict(candidate.caseId, candidate.group, verdict);
-                if (verdict === "control-failed" && candidate.group === "control") {
-                  new Notice(
-                    "控制组失败：该 App 不允许从外部深链打开网页，直达不可行。\n建议：改用网页目录页，或安装「夸克网盘」App（AASA 已登记）",
-                    12000
-                  );
-                }
-                if (verdict !== "ok") return;
-                const template = candidateTemplate3(candidate);
+                if (!shouldSaveTemplate4(result)) return;
+                const template = candidateTemplate4(candidate);
                 if (!template) {
-                  new Notice("这条能打开，但它不是文件/目录模板（控制组），未写入设置", 8000);
+                  new Notice("这条能打开，但没有可保存的模板", 8000);
                   return;
                 }
                 const label = `#${candidate.caseId} ${candidate.label}`;
@@ -1801,10 +1803,10 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
     }).open();
   }
 
-  /** 0.2.35：深链测试日志（`stage=deeplink-test case/group/outer/inner/innerLen/encoded/result`）。 */
-  private logDeeplinkTest(input: DeeplinkTestLogInput3): void {
+  /** 0.2.36：测试日志（`stage=deeplink-test`，含 route/fidKind）。 */
+  private logDeeplinkTest(input: RouteTestLogInput): void {
     try {
-      const fields = formatDeeplinkTestLog3(input);
+      const fields = formatRouteTestLog(input);
       this.quarkDiag?.log({
         level: "info",
         stage: "deeplink-test",
@@ -1812,24 +1814,9 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
         fid: "-",
         message: `case=${fields.caseId} group=${fields.group} outer=${fields.outer} inner=${
           fields.inner
-        } innerLen=${fields.innerLen} encoded=${fields.encoded}${
-          fields.result ? ` result=${fields.result}` : ""
-        }`,
-      });
-    } catch {
-      /* 日志失败不影响测试 */
-    }
-  }
-
-  /** 0.2.35：控制组三态判定结果落日志（`verdict=ok|control-failed|target-failed`）。 */
-  private logDeeplinkVerdict(caseId: number, group: string, verdict: string): void {
-    try {
-      this.quarkDiag?.log({
-        level: "info",
-        stage: "deeplink-test",
-        path: "/",
-        fid: "-",
-        message: `case=${caseId} group=${group} verdict=${verdict}`,
+        } innerLen=${fields.innerLen} encoded=${fields.encoded} route=${fields.route} fidKind=${
+          fields.fidKind
+        }${fields.result ? ` result=${fields.result}` : ""}`,
       });
     } catch {
       /* 日志失败不影响测试 */

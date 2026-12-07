@@ -109,15 +109,22 @@ describe("0.2.31 深链模板渲染", () => {
     expect(templateFromShareLink("")).toBe("");
   });
 
-  test("0.2.32 模板为空（默认）→ 不尝试深链，直接 https，日志记 template-source=default", async () => {
+  test("0.2.36 模板为空 → 使用内置默认模板（文件 docpdf，整体编码），日志 template-source=default", async () => {
     const { host, opened, logs } = makeHost({ mode: "app", template: "" });
     const target = createQuarkOpenTarget(host);
 
-    const result = await target({ path: "docs/a.pdf", fid: "file-fid", parentFid: "dir-fid" });
+    const result = await target({
+      path: "docs/a.pdf",
+      fid: "file-fid",
+      fileFid: "file-fid",
+      parentFid: "dir-fid",
+    });
 
-    expect(result).toBe("https");
-    expect(opened).toEqual(["https://pan.quark.cn/list#/list/all/dir-fid"]); // 没有 quarkcloud 尝试
-    expect(logs[0]).toMatchObject({ result: "https", templateSource: "default" });
+    expect(result).toBe("app");
+    expect(opened[0]).toContain("quark://webview?url=");
+    expect(opened[0]).toContain("docpdf");
+    expect(opened[0]).not.toContain("#");
+    expect(logs[0]).toMatchObject({ result: "app", templateSource: "default", route: "docpdf", fidKind: "file" });
   });
 
   test("0.2.32 用户模板 → 日志 template-source=user", async () => {
