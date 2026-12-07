@@ -642,11 +642,11 @@ export class QuarkSettingsTab extends settingTabBase() {
       );
 
     new Setting(container)
-      .setName("深链测试器（调试）：用真实 PDF 测 #/docpdf 路由")
+      .setName("深链测试器（调试）：fid 对照（真样本 vs 索引）")
       .setDesc(
         snapshot.deepLinkConfirmed
           ? `已确认可用：${snapshot.deepLinkConfirmed}（模板已写入下面）`
-          : "第三阶段：用索引里任意 PDF/docx 逐条测「文件路由 #/docpdf/<fileFid>」的编码方式（#1 最可能、#3 裸 https、#5 目录对照）。确认可用的那条会自动写成模板。不会创建任何分享"
+          : "S1-S3 用你提供的真样本 fid（#1 裸 https 即你验证过的那条），I1-I3 用插件索引里同路径的 fid；先点 #1 再点 #4 对比。日志会记 state=fid-compare sample/index/equal/indexPath/indexFidNotFound。不会创建任何分享"
       )
       .addButton((button: any) =>
         button.setButtonText("测试深链").onClick(async () => {

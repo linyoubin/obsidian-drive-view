@@ -7,17 +7,17 @@
 
 import { App, Modal, Setting } from "obsidian";
 
-import type { RouteCandidate } from "../adapter/DeepLinkTester4";
+import type { SampleCandidate } from "../adapter/DeepLinkTester5";
 import type { DeeplinkAnswerResult } from "../adapter/DeepLinkTester2";
 
 export interface DeepLinkTesterModalHost {
-  onPick(candidate: RouteCandidate): void;
+  onPick(candidate: SampleCandidate): void;
 }
 
 export class DeepLinkTesterModal extends Modal {
   constructor(
     app: App,
-    private readonly candidates: RouteCandidate[],
+    private readonly candidates: SampleCandidate[],
     private readonly host: DeepLinkTesterModalHost
   ) {
     super(app);
@@ -27,14 +27,14 @@ export class DeepLinkTesterModal extends Modal {
     const { contentEl } = this;
     contentEl.innerHTML = "";
     contentEl.createEl("p", {
-      text: "第三阶段（真实文件路由）：用索引里任意 PDF/docx 测 `#/docpdf/<fileFid>`。每条显示实际发出的完整串。",
+      text: "fid 对照（样本模式）：S1-S3 用你提供的真样本 fid，I1-I3 用插件索引里同一路径的 fid；两组只有 fid 不同。",
     });
     contentEl.createEl("p", {
-      text: "按编号顺序点：#1 最可能；#3 是裸 https（系统会选 Universal Link/浏览器）；#5 是目录对照。不会创建任何分享。",
+      text: "顺序：先点 #1（S1 裸 https，即你验证过的那条），再点 #4（I1）；对比谁空白。不会创建任何分享。",
       cls: "quark-deeplink-test-hint",
     });
     for (const candidate of this.candidates) {
-      const groupTag = candidate.group === "file" ? "【文件·docpdf】" : "【目录对照】";
+      const groupTag = candidate.group === "sample" ? "【真样本 S】" : "【索引 I】";
       const setting = new Setting(contentEl).setName(`#${candidate.caseId} ${groupTag}${candidate.label}`);
       const urlEl = contentEl.createDiv({ cls: "quark-deeplink-test-url" });
       urlEl.style.whiteSpace = "pre-wrap";

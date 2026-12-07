@@ -23,12 +23,13 @@ import {
 } from "./adapter/QuarkOpenExternal";
 import { createQuarkOpenTarget, templateFromShareLink } from "./adapter/QuarkDeepLink";
 import {
-  buildRouteCandidates,
-  candidateTemplate4,
-  formatRouteTestLog,
-  shouldSaveTemplate4,
-} from "./adapter/DeepLinkTester4";
-import type { RouteTestLogInput } from "./adapter/DeepLinkTester4";
+  SAMPLE_FILE,
+  buildSampleCandidates,
+  candidateTemplate5,
+  formatFidCompareLog,
+  indexFidForPath,
+} from "./adapter/DeepLinkTester5";
+import type { SampleCandidate } from "./adapter/DeepLinkTester5";
 import { DeepLinkAnswerModal, DeepLinkTesterModal } from "./ui/DeepLinkTesterModal";
 import type { UnpreviewableOpenResult } from "./adapter/QuarkOpenExternal";
 import { OpenInQuarkModal } from "./ui/OpenInQuarkModal";
@@ -1739,25 +1740,39 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
   }
 
   /**
-   * 0.2.36：深链测试器（真实文件路由 `#/docpdf/<fileFid>`，用户实测可打开 PDF）。
+   * 0.2.37：fid 对照测试（样本模式）。
    *
-   * 目标默认取索引里任意 PDF/docx（有活动笔记则优先）；没有文件 fid 时只测目录对照。
-   * 四选一记录 `case/group/outer/inner/innerLen/encoded/route/fidKind/result`；
-   * 只有 `ok` 才写模板（文件模板含 `{fileFid}`，目录模板含 `{fid}`）。
+   * 同时用「用户真样本 fid」和「索引里同路径 fid」生成 S1-S3 / I1-I3；
+   * 先记录 `state=fid-compare sample/index/equal/indexPath/indexFidNotFound`，
+   * 用户按顺序点：先 S1（真样本），再 I1（索引）；两边结果差 → 索引 fid 有问题。
    */
   public async quarkTestDeepLink(): Promise<void> {
-    const rootFid = String(this.settings.quarkRootFid ?? "").trim();
-    const activePath = this.quarkLastNotePath || "";
     const entries = this.quarkIndex?.entries ?? [];
-    const active = entries.find((item) => item.path === activePath);
-    const fileEntry = /\.(pdf|docx)$/i.test(active?.path ?? "")
-      ? active
-      : entries.find((item) => /\.(pdf|docx)$/i.test(item.path));
-    const fileFid = String(fileEntry?.fid ?? "").trim();
-    const folderFid = String(fileEntry?.parentFid || active?.parentFid || rootFid).trim();
-    const candidates = buildRouteCandidates({ fileFid, folderFid });
+    const indexFid = indexFidForPath(entries, SAMPLE_FILE.path);
+    const sampleFid = SAMPLE_FILE.fid;
+    const compare = formatFidCompareLog({
+      sample: sampleFid,
+      index: indexFid,
+      indexPath: SAMPLE_FILE.path,
+      found: indexFid !== "",
+    });
+    try {
+      this.quarkDiag?.log({
+        level: "info",
+        stage: "deeplink-test",
+        path: SAMPLE_FILE.path,
+        fid: compare.sample,
+        message: `state=fid-compare sample=${compare.sample} index=${compare.index} equal=${
+          compare.equal
+        } indexPath=${compare.indexPath} indexFidNotFound=${compare.indexFidNotFound}`,
+      });
+    } catch {
+      /* 日志失败不影响测试 */
+    }
+
+    const candidates = buildSampleCandidates({ sampleFid, indexFid });
     if (candidates.length === 0) {
-      new Notice("深链测试不可用：请先挂载只读库（未取到文件/目录 fid）", 6000);
+      new Notice("深链测试不可用：没有样本候选", 6000);
       return;
     }
     new DeepLinkTesterModal(this.app, candidates, {
@@ -1782,12 +1797,9 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
                   encoded: candidate.encoded,
                   result,
                 });
-                if (!shouldSaveTemplate4(result)) return;
-                const template = candidateTemplate4(candidate);
-                if (!template) {
-                  new Notice("这条能打开，但没有可保存的模板", 8000);
-                  return;
-                }
+                if (result !== "ok") return;
+                const template = candidateTemplate5(candidate);
+                if (!template) return;
                 const label = `#${candidate.caseId} ${candidate.label}`;
                 await this.updateSettings({
                   quarkDeepLinkTemplate: template,
@@ -1803,20 +1815,26 @@ export default class GoogleDriveVaultPlugin extends Plugin implements QuarkHost 
     }).open();
   }
 
-  /** 0.2.36：测试日志（`stage=deeplink-test`，含 route/fidKind）。 */
-  private logDeeplinkTest(input: RouteTestLogInput): void {
+  /** 0.2.37：测试日志（样本/索引两组；route 固定 docpdf、fidKind 固定 file）。 */
+  private logDeeplinkTest(input: {
+    caseId: number;
+    group: "sample" | "index";
+    outer: string;
+    inner: string;
+    encoded: boolean;
+    result?: "ok" | "wrong-place" | "blank" | "no-app";
+  }): void {
     try {
-      const fields = formatRouteTestLog(input);
       this.quarkDiag?.log({
         level: "info",
         stage: "deeplink-test",
         path: "/",
         fid: "-",
-        message: `case=${fields.caseId} group=${fields.group} outer=${fields.outer} inner=${
-          fields.inner
-        } innerLen=${fields.innerLen} encoded=${fields.encoded} route=${fields.route} fidKind=${
-          fields.fidKind
-        }${fields.result ? ` result=${fields.result}` : ""}`,
+        message: `case=${input.caseId} group=${input.group} outer=${input.outer} inner=${
+          input.inner
+        } innerLen=${input.inner.length} encoded=${input.encoded} route=docpdf fidKind=file${
+          input.result ? ` result=${input.result}` : ""
+        }`,
       });
     } catch {
       /* 日志失败不影响测试 */
